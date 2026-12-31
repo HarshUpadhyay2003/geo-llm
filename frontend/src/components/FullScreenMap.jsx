@@ -12,8 +12,7 @@ import {
 } from "react-icons/fa";
 
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "https://geollm-backend-hbdccjdfhhdphyfx.canadacentral-01.azurewebsites.net";
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 // Debounce utility
 function debounce(func, wait) {

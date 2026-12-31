@@ -39,10 +39,10 @@ class GEESubClassifier:
         self.api_key = config["api_key"]
         self.referrer = config["referrer"]
         self.app_title = config["app_title"]
-        self.base_url = "https://openrouter.ai/api/v1/chat/completions"
+        self.base_url = "https://api.groq.com/openai/v1/chat/completions"
         
         if not self.api_key:
-            logger.warning("OPENROUTER_API_KEY not set. GEE sub-classification will use fallback.")
+            logger.warning("GROQ_API_KEY not set. GEE sub-classification will use fallback.")
     
     def classify_gee_intent(self, query: str) -> Dict[str, Any]:
         """Classify GEE sub-intent for specific analysis type.

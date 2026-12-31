@@ -47,11 +47,11 @@ class RAGLLMClient:
         self.config = get_openrouter_config()
         self.model_name = model_name or self.config["response_model"]
         self.api_key = self.config["api_key"]
-        self.base_url = "https://openrouter.ai/api/v1"
+        self.base_url = "https://api.groq.com/openai/v1"
         self.timeout = httpx.Timeout(60.0)
         
         if not self.api_key:
-            logger.warning("No OpenRouter API key found. LLM calls will fail.")
+            logger.warning("No Groq API key found. LLM calls will fail.")
     
     async def generate_response(
         self, 

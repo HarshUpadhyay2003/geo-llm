@@ -31,32 +31,35 @@ def load_environment():
     else:
         # As a final fallback, try loading from the current working directory
         load_dotenv()
-        if not os.getenv("OPENROUTER_API_KEY"):
+        if not os.getenv("GROQ_API_KEY"):
             print(f"⚠️ Warning: .env file not found at {dotenv_path}. LLM calls may fail.")
     
     _env_loaded = True
 
-def get_openrouter_config():
-    """Get OpenRouter configuration from environment variables.
+def get_groq_config():
+    """Get Groq configuration from environment variables.
     
     Returns:
-        Dictionary with OpenRouter configuration
+        Dictionary with Groq configuration
     """
     load_environment()
     
     return {
-        "api_key": os.environ.get("OPENROUTER_API_KEY", "").strip(),
+        "api_key": os.environ.get("GROQ_API_KEY", "").strip(),
         # NER model - smaller, faster model for location extraction
-        "ner_model": os.environ.get("OPENROUTER_NER_MODEL", "openai/gpt-oss-20b:free"),
+        "ner_model": os.environ.get("GROQ_NER_MODEL", "llama-3.3-70b-versatile"),
         # Intent classification model - medium model for intent understanding
-        "intent_model": os.environ.get("OPENROUTER_INTENT_MODEL", "openai/gpt-oss-20b:free"),
+        "intent_model": os.environ.get("GROQ_INTENT_MODEL", "llama-3.3-70b-versatile"),
         # Response generation model - fast model for quick responses
-        "response_model": os.environ.get("OPENROUTER_RESPONSE_MODEL", "openai/gpt-oss-20b:free"),
+        "response_model": os.environ.get("GROQ_RESPONSE_MODEL", "llama-3.3-70b-versatile"),
         # Planner model - for backward compatibility
-        "planner_model": os.environ.get("OPENROUTER_PLANNER_MODEL", os.environ.get("OPENROUTER_RESPONSE_MODEL", "openai/gpt-oss-20b:free")), 
+        "planner_model": os.environ.get("GROQ_PLANNER_MODEL", os.environ.get("GROQ_RESPONSE_MODEL", "llama-3.3-70b-versatile")),
         "referrer": os.environ.get("OPENROUTER_REFERRER", "http://localhost"),
         "app_title": os.environ.get("OPENROUTER_APP_TITLE", "GeoLLM Agent")
     }
+
+# Backward-compatible alias
+get_openrouter_config = get_groq_config
 
 # Load environment on module import
 load_environment()

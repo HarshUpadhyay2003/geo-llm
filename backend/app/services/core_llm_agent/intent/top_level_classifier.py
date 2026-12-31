@@ -39,10 +39,10 @@ class TopLevelClassifier:
         self.api_key = config["api_key"]
         self.referrer = config["referrer"]
         self.app_title = config["app_title"]
-        self.base_url = "https://openrouter.ai/api/v1/chat/completions"
+        self.base_url = "https://api.groq.com/openai/v1/chat/completions"
         
         if not self.api_key:
-            logger.warning("OPENROUTER_API_KEY not set. Intent classification will fail.")
+            logger.warning("GROQ_API_KEY not set. Intent classification will fail.")
     
     def classify_intent(self, query: str) -> Dict[str, Any]:
         """Classify query intent for service routing.
@@ -54,7 +54,7 @@ class TopLevelClassifier:
             Dictionary with service_type, confidence, reasoning, and metadata
         """
         if not self.api_key:
-            raise RuntimeError("OPENROUTER_API_KEY is missing – intent classification requires OpenRouter.")
+            raise RuntimeError("GROQ_API_KEY is missing – intent classification requires Groq.")
         
         if not query.strip():
             return {

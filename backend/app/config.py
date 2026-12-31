@@ -18,15 +18,16 @@ class Settings(BaseSettings):
     # ============================================================================
     # API Keys
     # ============================================================================
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
     TAVILY_API_KEY: str = os.getenv("TAVILY_API_KEY", "")
     
     # ============================================================================
     # LLM Model Configuration
     # ============================================================================
-    NER_MODEL: str = os.getenv("NER_MODEL", "openai/gpt-oss-20b:free")
-    INTENT_MODEL: str = os.getenv("INTENT_MODEL", "openai/gpt-oss-20b:free")
-    RESPONSE_MODEL: str = os.getenv("RESPONSE_MODEL", "openai/gpt-oss-20b:free")
+    NER_MODEL: str = os.getenv("GROQ_NER_MODEL", os.getenv("NER_MODEL", "llama-3.3-70b-versatile"))
+    INTENT_MODEL: str = os.getenv("GROQ_INTENT_MODEL", os.getenv("INTENT_MODEL", "llama-3.3-70b-versatile"))
+    RESPONSE_MODEL: str = os.getenv("GROQ_RESPONSE_MODEL", os.getenv("RESPONSE_MODEL", "llama-3.3-70b-versatile"))
     
     # ============================================================================
     # Redis Configuration (for RAG)
@@ -81,6 +82,7 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         case_sensitive = True
+        extra = "ignore"
 
 
 # Global settings instance
@@ -92,14 +94,19 @@ def get_settings() -> Settings:
     return settings
 
 
-def get_openrouter_config() -> dict:
-    """Get OpenRouter configuration for LLM models"""
+def get_groq_config() -> dict:
+    """Get Groq configuration for LLM models"""
     return {
-        "api_key": settings.OPENROUTER_API_KEY,
+        "api_key": settings.GROQ_API_KEY or settings.OPENROUTER_API_KEY,
         "ner_model": settings.NER_MODEL,
         "intent_model": settings.INTENT_MODEL,
         "response_model": settings.RESPONSE_MODEL,
     }
+
+
+def get_openrouter_config() -> dict:
+    """Backward-compatible alias for get_groq_config()"""
+    return get_groq_config()
 
 
 def get_redis_config() -> dict:

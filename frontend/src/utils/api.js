@@ -1,5 +1,9 @@
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000/api";
+const BASE_URL =
+  (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(
+    /\/+$/,
+    ""
+  );
+const API_BASE = `${BASE_URL}/api`;
 
 // ============================================================================
 // RAG Endpoints
@@ -61,7 +65,7 @@ export async function queryDocuments(sessionId, query, k = 5) {
 // Health Check
 // ============================================================================
 export async function healthCheck() {
-  const res = await fetch(`http://localhost:8000/health`);
+  const res = await fetch(`${BASE_URL}/health`);
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }

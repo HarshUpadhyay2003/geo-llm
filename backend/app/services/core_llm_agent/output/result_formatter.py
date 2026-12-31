@@ -155,7 +155,7 @@ class ResultFormatter:
                 logger.warning("Response LLM disabled: missing API key or response model")
                 return fallback_text
 
-            base_url = "https://openrouter.ai/api/v1/chat/completions"
+            base_url = "https://api.groq.com/openai/v1/chat/completions"
             headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",

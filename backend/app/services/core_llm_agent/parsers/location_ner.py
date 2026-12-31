@@ -37,10 +37,10 @@ class LocationNER:
         self.api_key = config["api_key"]
         self.referrer = config["referrer"]
         self.app_title = config["app_title"]
-        self.base_url = "https://openrouter.ai/api/v1/chat/completions"
+        self.base_url = "https://api.groq.com/openai/v1/chat/completions"
         
         if not self.api_key:
-            logger.warning("OPENROUTER_API_KEY not set. Location extraction will fail.")
+            logger.warning("GROQ_API_KEY not set. Location extraction will fail.")
         
         logger.info(f"LocationNER initialized with model: {self.model_name}")
     

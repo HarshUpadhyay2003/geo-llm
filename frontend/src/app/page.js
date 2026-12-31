@@ -96,6 +96,11 @@ export default function Home() {
   const [earthSpeed, setEarthSpeed] = useState(0.002);
   const [cotLines, setCotLines] = useState([]);
   const [messages, setMessages] = useState([]);
+  const [chats, setChats] = useState([]);
+  const [activeChatId, setActiveChatId] = useState(null);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [editingChatId, setEditingChatId] = useState(null);
+  const [editingTitle, setEditingTitle] = useState("");
   const cotTimersRef = useRef([]);
   const messagesEndRef = useRef(null);
   const [showFullScreen, setShowFullScreen] = useState(false);
@@ -123,7 +128,8 @@ export default function Home() {
   useEffect(() => {
     const savedLeft = localStorage.getItem("geollm-left-sidebar-collapsed");
     const savedRight = localStorage.getItem("geollm-right-sidebar-collapsed");
-    const savedMessages = localStorage.getItem("geollm-chat-messages");
+    const savedChats = localStorage.getItem("geollm_chats");
+    const savedActiveChatId = localStorage.getItem("geollm_active_chat_id");
 
     if (savedLeft !== null) {
       setLeftCollapsed(JSON.parse(savedLeft));
@@ -131,8 +137,22 @@ export default function Home() {
     if (savedRight !== null) {
       setRightCollapsed(JSON.parse(savedRight));
     }
-    if (savedMessages !== null) {
-      setMessages(JSON.parse(savedMessages));
+    if (savedChats !== null) {
+      try {
+        const parsedChats = JSON.parse(savedChats);
+        if (Array.isArray(parsedChats) && parsedChats.length > 0) {
+          setChats(parsedChats);
+          const matchedChat =
+            (savedActiveChatId &&
+              parsedChats.find((c) => c.id === savedActiveChatId)) ||
+            parsedChats[0];
+          setActiveChatId(matchedChat.id);
+          setMessages(matchedChat.messages || []);
+          setRoiData(matchedChat.roi || []);
+        }
+      } catch (e) {
+        console.error("Failed to parse saved chats:", e);
+      }
     }
 
     setIsHydrated(true);
@@ -173,7 +193,16 @@ export default function Home() {
 
   // Helper function to extract location from query
   const extractLocationFromQuery = (query) => {
-    const lowerQuery = query.toLowerCase();
+    // Strip temporal/time phrases before matching so they are never captured as locations
+    const lowerQuery = query
+      .toLowerCase()
+      .replace(
+        /\b(?:in|over|for|during|from|since|between|within|across)\s+(?:the\s+)?(?:last|past|next|recent|previous)?\s*(?:\d+\s+)?(?:years?|months?|weeks?|days?|decades?|\d{4})(?:\s+(?:to|and|-)\s+\d{4})?/gi,
+        " "
+      )
+      .replace(/\b(?:last|past|next)\s+\d+\s+(?:years?|months?|weeks?|days?|decades?)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
 
     // Skip common non-location words
     const skipWords = [
@@ -219,8 +248,17 @@ export default function Home() {
       if (match && match[1]) {
         const location = match[1].trim();
 
-        // Clean up the location
+        // Clean up the location and strip trailing temporal/time phrases
         let cleanLocation = location
+          .replace(
+            /\s+(?:in|over|for|during|from|since|between|within|across)\s+(?:the\s+)?(?:last|past|next|recent|previous)?\s*(?:\d+\s+)?(?:years?|months?|weeks?|days?|decades?|\d{4})(?:\s+(?:to|and|-)\s+\d{4})?.*$/i,
+            ""
+          )
+          .replace(
+            /\s+(?:from|between)\s+\d{4}\s+(?:to|and|-)\s+\d{4}.*$/i,
+            ""
+          )
+          .replace(/\s+(?:today|yesterday|recently|currently|now)$/i, "")
           .replace(/\s+/g, " ") // Multiple spaces to single
           .replace(/[^\w\s,.-]/g, "") // Remove special chars except basic punctuation
           .trim();
@@ -516,7 +554,7 @@ export default function Home() {
   };
 
   // Real-time COT streaming handler
-  const handleCOTStream = async (userPrompt, roi) => {
+  const handleCOTStream = async (userPrompt, roi, existingCotMessageId = null) => {
     setIsCOTProcessing(true);
     setCotSteps([]);
     setCurrentStep(0);
@@ -545,12 +583,14 @@ export default function Home() {
       is_multipolygon: roi?.type === "MultiPolygon",
     });
 
-    // Add initial COT message
-    const cotMessageId = Date.now();
-    setMessages((prev) => [
-      ...prev,
-      { type: "cot", content: "", id: cotMessageId, steps: [] },
-    ]);
+    // Add initial COT message (or reuse existing loader message)
+    const cotMessageId = existingCotMessageId || Date.now();
+    if (!existingCotMessageId) {
+      setMessages((prev) => [
+        ...prev,
+        { type: "cot", content: "", id: cotMessageId, steps: [] },
+      ]);
+    }
 
     // Set a timeout to prevent infinite processing
     const timeoutId = setTimeout(() => {
@@ -1023,6 +1063,9 @@ export default function Home() {
     const userPrompt = prompt.trim();
     setPrompt("");
 
+    // Ensure an active chat session exists before adding messages
+    ensureActiveChat(userPrompt);
+
     // Add user message immediately
     setMessages((prev) => [...prev, { type: "user", content: userPrompt }]);
 
@@ -1031,13 +1074,36 @@ export default function Home() {
 
     // Use real-time COT for geospatial analysis
     if (!isRagMode || !ragSessionId) {
-      // For geospatial queries, use real-time COT
+      // For geospatial queries, show loader immediately and use real-time COT
+      const cotMessageId = Date.now();
+      setMessages((prev) => [
+        ...prev,
+        {
+          type: "cot",
+          content: "Resolving location...",
+          id: cotMessageId,
+          steps: [],
+        },
+      ]);
+
       try {
         // First try to get location from the query or use a default
         const location =
           extractLocationFromQuery(userPrompt) || "Mumbai, India";
         const roi = await getROIForLocation(location);
-        await handleCOTStream(userPrompt, roi);
+        await handleCOTStream(userPrompt, roi, cotMessageId);
+      } catch (err) {
+        console.warn("Geospatial query failed:", err?.message || err);
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === cotMessageId
+              ? {
+                  type: "assistant",
+                  content: `⚠️ ${err?.message || "Failed to process geospatial query."}`,
+                }
+              : msg
+          )
+        );
       } finally {
         // Always reset processing state
         setIsProcessing(false);
@@ -1115,21 +1181,190 @@ export default function Home() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // Save messages to localStorage whenever they change
-  useEffect(() => {
-    if (typeof window !== "undefined" && messages.length > 0) {
-      localStorage.setItem("geollm-chat-messages", JSON.stringify(messages));
-    }
-  }, [messages]);
+  // Create a chat ID helper
+  const generateChatId = () =>
+    `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  // Clear chat messages
-  const clearChat = () => {
+  // Build auto-title from first ~35 chars of user's first message
+  const buildAutoTitle = (text) => {
+    const cleaned = (text || "").trim().replace(/\s+/g, " ");
+    if (!cleaned) return "New Chat";
+    return cleaned.length > 36 ? `${cleaned.slice(0, 36)}...` : cleaned;
+  };
+
+  // Ensure there is an active chat session when a message is sent
+  const ensureActiveChat = (initialText = "") => {
+    if (activeChatId) return activeChatId;
+    const now = new Date().toISOString();
+    const newId = generateChatId();
+    const newChat = {
+      id: newId,
+      title: initialText ? buildAutoTitle(initialText) : "New Chat",
+      messages: [],
+      roi: roiData || [],
+      analysisResult: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setChats((prev) => [newChat, ...prev]);
+    setActiveChatId(newId);
+    return newId;
+  };
+
+  // Sync active chat messages/ROI/analysisResult into chats list
+  useEffect(() => {
+    if (!isHydrated || !activeChatId) return;
+
+    const latestAssistantMsg = [...messages]
+      .reverse()
+      .find((m) => m.type === "assistant");
+    const firstUserMsg = messages.find((m) => m.type === "user");
+
+    setChats((prev) =>
+      prev.map((chat) => {
+        if (chat.id !== activeChatId) return chat;
+        const shouldAutoTitle =
+          chat.title === "New Chat" && firstUserMsg?.content;
+        return {
+          ...chat,
+          title: shouldAutoTitle
+            ? buildAutoTitle(firstUserMsg.content)
+            : chat.title,
+          messages,
+          roi: roiData,
+          analysisResult: latestAssistantMsg
+            ? latestAssistantMsg.content
+            : chat.analysisResult,
+          updatedAt: new Date().toISOString(),
+        };
+      })
+    );
+  }, [messages, roiData, activeChatId, isHydrated]);
+
+  // Persist chats & activeChatId to localStorage
+  useEffect(() => {
+    if (!isHydrated || typeof window === "undefined") return;
+    localStorage.setItem("geollm_chats", JSON.stringify(chats));
+    if (activeChatId) {
+      localStorage.setItem("geollm_active_chat_id", activeChatId);
+    } else {
+      localStorage.removeItem("geollm_active_chat_id");
+    }
+  }, [chats, activeChatId, isHydrated]);
+
+  // Create a fresh chat session
+  const createNewChat = () => {
+    const now = new Date().toISOString();
+    const newId = generateChatId();
+    const newChat = {
+      id: newId,
+      title: "New Chat",
+      messages: [],
+      roi: [],
+      analysisResult: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setChats((prev) => [newChat, ...prev]);
+    setActiveChatId(newId);
     setMessages([]);
+    setRoiData([]);
     setPrompt("");
     setResult("");
     setCotLines([]);
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("geollm-chat-messages");
+    setShowFullScreen(false);
+    setEditingChatId(null);
+  };
+
+  // Switch to an existing chat session
+  const selectChat = (chat) => {
+    setActiveChatId(chat.id);
+    setMessages(chat.messages || []);
+    setRoiData(chat.roi || []);
+    setPrompt("");
+    setResult("");
+    setCotLines([]);
+    setShowFullScreen(false);
+    setEditingChatId(null);
+  };
+
+  // Start renaming a chat
+  const startRenameChat = (e, chat) => {
+    e.stopPropagation();
+    setEditingChatId(chat.id);
+    setEditingTitle(chat.title);
+  };
+
+  // Save renamed chat title
+  const saveRenameChat = (chatId) => {
+    const trimmed = editingTitle.trim();
+    if (trimmed) {
+      setChats((prev) =>
+        prev.map((chat) =>
+          chat.id === chatId
+            ? { ...chat, title: trimmed, updatedAt: new Date().toISOString() }
+            : chat
+        )
+      );
+    }
+    setEditingChatId(null);
+    setEditingTitle("");
+  };
+
+  // Cancel renaming
+  const cancelRenameChat = () => {
+    setEditingChatId(null);
+    setEditingTitle("");
+  };
+
+  // Delete a chat session
+  const deleteChat = (e, chatId) => {
+    e.stopPropagation();
+    const remaining = chats.filter((chat) => chat.id !== chatId);
+    setChats(remaining);
+    if (editingChatId === chatId) {
+      setEditingChatId(null);
+      setEditingTitle("");
+    }
+    if (activeChatId === chatId) {
+      if (remaining.length > 0) {
+        const nextChat = remaining[0];
+        setActiveChatId(nextChat.id);
+        setMessages(nextChat.messages || []);
+        setRoiData(nextChat.roi || []);
+      } else {
+        setActiveChatId(null);
+        setMessages([]);
+        setRoiData([]);
+      }
+      setPrompt("");
+      setResult("");
+      setCotLines([]);
+      setShowFullScreen(false);
+    }
+  };
+
+  // Clear current chat messages
+  const clearChat = () => {
+    setMessages([]);
+    setRoiData([]);
+    setPrompt("");
+    setResult("");
+    setCotLines([]);
+    if (activeChatId) {
+      setChats((prev) =>
+        prev.map((chat) =>
+          chat.id === activeChatId
+            ? {
+                ...chat,
+                messages: [],
+                roi: [],
+                analysisResult: null,
+                updatedAt: new Date().toISOString(),
+              }
+            : chat
+        )
+      );
     }
   };
 
@@ -1163,7 +1398,7 @@ export default function Home() {
           isCollapsed={leftCollapsed}
           onToggle={() => updateLeftCollapsed(!leftCollapsed)}
           position="left"
-          onNewChat={clearChat}
+          onNewChat={createNewChat}
           data-sidebar="left"
         >
           {/* Header with Logo */}
@@ -1196,7 +1431,7 @@ export default function Home() {
             {/* New Chat Button with Gradient */}
             <button
               id="new-chat-button"
-              onClick={clearChat}
+              onClick={createNewChat}
               className="new-chat-button w-full bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-2xl px-6 py-4 flex items-center gap-3 transition-all duration-200 shadow-lg hover:shadow-xl hover:scale-[1.02] font-semibold text-base"
             >
               <svg
@@ -1222,6 +1457,8 @@ export default function Home() {
               <input
                 id="chat-search"
                 type="text"
+                value={chatSearchQuery}
+                onChange={(e) => setChatSearchQuery(e.target.value)}
                 placeholder="Search chats..."
                 className="chat-search w-full bg-white/8 rounded-2xl px-5 py-3 pl-12 text-white placeholder-white/60 focus:outline-none focus:bg-white/12 focus:shadow-lg transition-all duration-200 shadow-lg border border-white/15 focus:border-white/25 text-sm"
               />
@@ -1246,50 +1483,123 @@ export default function Home() {
             <div className="text-xs text-white/60 uppercase tracking-wider mb-4 font-semibold">
               Recent Chats
             </div>
-            {[
-              {
-                title: "Population data analysis",
-                icon: "M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z",
-              },
-              {
-                title: "Boundary extraction India",
-                icon: "M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-1.447-.894L15 4m0 13V4m-6 3l6-3",
-              },
-              {
-                title: "Geospatial clustering",
-                icon: "M7 4V2a1 1 0 011-1h8a1 1 0 011 1v2m-9 0h10m-10 0a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V6a2 2 0 00-2-2",
-              },
-              {
-                title: "Satellite imagery analysis",
-                icon: "M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9v-9m0-9v9",
-              },
-            ].map((chat, index) => (
-              <div
-                key={index}
-                className="bg-white/8 rounded-2xl p-4 cursor-pointer transition-all duration-200 shadow-lg hover:shadow-xl hover:scale-[1.02] border border-white/10 group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center transition-all duration-200">
-                    <svg
-                      className="w-4 h-4 text-white/70 group-hover:text-white"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d={chat.icon}
-                      />
-                    </svg>
+            {(() => {
+              const filteredChats = chats.filter((chat) =>
+                chat.title
+                  .toLowerCase()
+                  .includes(chatSearchQuery.trim().toLowerCase())
+              );
+              if (filteredChats.length === 0) {
+                return (
+                  <div className="text-white/40 text-sm py-4 text-center">
+                    {chats.length === 0
+                      ? "No recent chats yet"
+                      : "No matching chats"}
                   </div>
-                  <p className="text-white/90 text-sm truncate transition-colors duration-200 flex-1">
-                    {chat.title}
-                  </p>
-                </div>
-              </div>
-            ))}
+                );
+              }
+              return filteredChats.map((chat) => {
+                const isActive = chat.id === activeChatId;
+                const isEditing = editingChatId === chat.id;
+                return (
+                  <div
+                    key={chat.id}
+                    onClick={() => selectChat(chat)}
+                    className={`rounded-2xl p-4 cursor-pointer transition-all duration-200 shadow-lg hover:shadow-xl hover:scale-[1.02] border group ${
+                      isActive
+                        ? "bg-white/15 border-cyan-400/50"
+                        : "bg-white/8 border-white/10"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center transition-all duration-200 flex-shrink-0">
+                        <svg
+                          className="w-4 h-4 text-white/70 group-hover:text-white"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9v-9m0-9v9"
+                          />
+                        </svg>
+                      </div>
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          value={editingTitle}
+                          autoFocus
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setEditingTitle(e.target.value)}
+                          onBlur={() => saveRenameChat(chat.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              saveRenameChat(chat.id);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              cancelRenameChat();
+                            }
+                          }}
+                          className="flex-1 min-w-0 bg-black/50 text-white text-sm px-2 py-1 rounded-lg border border-cyan-400/60 focus:outline-none"
+                        />
+                      ) : (
+                        <>
+                          <p className="text-white/90 text-sm truncate transition-colors duration-200 flex-1">
+                            {chat.title}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={(e) => startRenameChat(e, chat)}
+                            title="Rename chat"
+                            aria-label="Rename chat"
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-white/60 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-all duration-150 flex-shrink-0"
+                          >
+                            <svg
+                              className="w-3.5 h-3.5"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth={2}
+                                d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                              />
+                            </svg>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => deleteChat(e, chat.id)}
+                            title="Delete chat"
+                            aria-label="Delete chat"
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-white/60 hover:text-red-400 p-1 rounded-lg hover:bg-white/10 transition-all duration-150 flex-shrink-0"
+                          >
+                            <svg
+                              className="w-3.5 h-3.5"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth={2}
+                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                              />
+                            </svg>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              });
+            })()}
           </div>
 
           {/* User Info */}
@@ -1311,7 +1621,7 @@ export default function Home() {
                 </svg>
               </div>
               <div className="flex-1">
-                <p className="text-white text-base font-semibold">Pranay</p>
+                <p className="text-white text-base font-semibold">Guest</p>
               </div>
             </div>
             {/* Notification Indicator */}
@@ -1611,6 +1921,9 @@ export default function Home() {
                           const userPrompt = prompt.trim();
                           setPrompt("");
 
+                          // Ensure an active chat session exists before adding messages
+                          ensureActiveChat(userPrompt);
+
                           // Add user message immediately
                           setMessages((prev) => [
                             ...prev,
@@ -1622,14 +1935,37 @@ export default function Home() {
 
                           // Use real-time COT for geospatial analysis
                           if (!ragSessionId) {
-                            // For geospatial queries, use real-time COT
+                            // For geospatial queries, show loader immediately and use real-time COT
+                            const cotMessageId = Date.now();
+                            setMessages((prev) => [
+                              ...prev,
+                              {
+                                type: "cot",
+                                content: "Resolving location...",
+                                id: cotMessageId,
+                                steps: [],
+                              },
+                            ]);
+
                             try {
                               // First try to get location from the query or use a default
                               const location =
                                 extractLocationFromQuery(userPrompt) ||
                                 "Mumbai, India";
                               const roi = await getROIForLocation(location);
-                              await handleCOTStream(userPrompt, roi);
+                              await handleCOTStream(userPrompt, roi, cotMessageId);
+                            } catch (err) {
+                              console.warn("Geospatial query failed:", err?.message || err);
+                              setMessages((prev) =>
+                                prev.map((msg) =>
+                                  msg.id === cotMessageId
+                                    ? {
+                                        type: "assistant",
+                                        content: `⚠️ ${err?.message || "Failed to process geospatial query."}`,
+                                      }
+                                    : msg
+                                )
+                              );
                             } finally {
                               // Always reset processing state
                               setIsProcessing(false);
